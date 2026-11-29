@@ -15,11 +15,6 @@ function App() {
   // Simple routing: normal visitors at "/" (viewer), you at "/editor" (editor)
   const [route, setRoute] = useState<'viewer' | 'editor'>('viewer')
 
-  // Which piece is currently being read (acts like 3 separate pages)
-  const [activePiece, setActivePiece] = useState<
-    'english' | 'hinglishMicro' | 'hinglishShayari'
-  >('english')
-
   // Writer controls state
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
@@ -28,7 +23,7 @@ function App() {
   const [writerKeyInput, setWriterKeyInput] = useState('')
   const [writerAuthError, setWriterAuthError] = useState('')
 
-  // People & Me interaction box state (we only send to DB, not show history)
+  // People & Me interaction box state
   const [guestName, setGuestName] = useState('')
   const [guestMessage, setGuestMessage] = useState('')
   const [submittingMessage, setSubmittingMessage] = useState(false)
@@ -48,12 +43,10 @@ function App() {
       }
     }
 
-    // decide route based on query ?editor=1
     try {
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search)
-        const isEditor = params.get('editor') === '1'
-        setRoute(isEditor ? 'editor' : 'viewer')
+        setRoute(params.get('editor') === '1' ? 'editor' : 'viewer')
       }
     } catch (err) {
       console.error(err)
@@ -62,7 +55,6 @@ function App() {
     load()
   }, [])
 
-  // Load writer secret from localStorage (so only you can save)
   useEffect(() => {
     try {
       const stored = localStorage.getItem('writerSecret')
@@ -79,22 +71,13 @@ function App() {
     try {
       setSaving(true)
       setSaveMessage('')
-      const headers: HeadersInit = {
-        'Content-Type': 'application/json',
-      }
-      if (writerSecret) {
-        // This header is checked on the server so only you can write
-        ;(headers as any)['x-writer-secret'] = writerSecret
-      }
+      const headers: HeadersInit = { 'Content-Type': 'application/json' }
+      if (writerSecret) (headers as any)['x-writer-secret'] = writerSecret
 
       const res = await fetch('/api/content', {
         method: 'PUT',
         headers,
-        body: JSON.stringify({
-          englishMicro,
-          hinglishMicro,
-          hinglishShayari,
-        }),
+        body: JSON.stringify({ englishMicro, hinglishMicro, hinglishShayari }),
       })
 
       if (!res.ok) {
@@ -106,7 +89,7 @@ function App() {
         throw new Error('Failed to save')
       }
 
-      setSaveMessage('Saved to database ✅')
+      setSaveMessage('Saved to database')
     } catch (err) {
       console.error(err)
       if (!saveMessage) setSaveMessage('Error saving to database')
@@ -132,20 +115,14 @@ function App() {
     }
   }
 
-  const handleDeletePiece = async (
-    piece: 'english' | 'hinglishMicro' | 'hinglishShayari',
-  ) => {
+  const handleDeletePiece = async (piece: 'english' | 'hinglishMicro' | 'hinglishShayari') => {
     if (!isWriter) return
 
     try {
       setSaving(true)
       setSaveMessage('')
-      const headers: HeadersInit = {
-        'Content-Type': 'application/json',
-      }
-      if (writerSecret) {
-        ;(headers as any)['x-writer-secret'] = writerSecret
-      }
+      const headers: HeadersInit = { 'Content-Type': 'application/json' }
+      if (writerSecret) (headers as any)['x-writer-secret'] = writerSecret
 
       const res = await fetch('/api/content', {
         method: 'DELETE',
@@ -162,12 +139,10 @@ function App() {
         throw new Error('Failed to delete')
       }
 
-      // Update local state so UI matches DB
       if (piece === 'english') setEnglishMicro('')
       if (piece === 'hinglishMicro') setHinglishMicro('')
       if (piece === 'hinglishShayari') setHinglishShayari('')
-
-      setSaveMessage('Deleted successfully ✅')
+      setSaveMessage('Deleted successfully')
     } catch (err) {
       console.error(err)
       if (!saveMessage) setSaveMessage('Error deleting from database')
@@ -189,20 +164,12 @@ function App() {
       setSubmittingMessage(true)
       const res = await fetch('/api/messages', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: guestName,
-          message: guestMessage,
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: guestName, message: guestMessage }),
       })
 
       if (!res.ok) throw new Error('Failed to send message')
-
-      const data = await res.json()
-      // We don't show past messages on screen, just clear the box after saving.
-      console.debug('Saved message to DB', data)
+      await res.json()
       setGuestMessage('')
     } catch (err) {
       console.error(err)
@@ -212,79 +179,97 @@ function App() {
     }
   }
 
-  // Split multi-line text into separate shayari blocks.
-  // We treat one or more blank lines as separator, so you can add
-  // a new piece above the previous one with a blank line between.
   const splitTales = (text: string): string[] =>
     text
       .split(/\n\s*\n/)
       .map((t) => t.trim())
       .filter((t) => t.length > 0)
 
-  // Parse shayari into { title, bodyLines }.
-  // First non-empty line of each block becomes the title,
-  // the remaining lines are the body (each shown on its own line).
   const parseShayari = (text: string) =>
     splitTales(text).map((block) => {
       const lines = block
         .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
 
-      if (!lines.length) {
-        return { title: 'Untitled', bodyLines: [] as string[] }
-      }
+      if (!lines.length) return { title: 'Untitled', bodyLines: [] as string[] }
 
       const [first, ...rest] = lines
-      const title = first || 'Untitled'
-      const bodyLines = rest.length ? rest : [first]
-
-      return { title, bodyLines }
+      return { title: first || 'Untitled', bodyLines: rest.length ? rest : [first] }
     })
+
+  const shayari = parseShayari(hinglishShayari)
+  const featuredPoem = shayari[0]
 
   return (
     <div className="page">
       <header className="hero">
-        <div className="hero-overlay" />
-        <div className="hero-content">
-          <p className="hero-tag">Poetry • Shayari • Stories</p>
-          <h1 className="hero-title">Whispers of the Heart</h1>
-          <p className="hero-subtitle">
-            Soulful <span>Hindi</span> and <span>English</span> words, crafted to
-            heal, inspire, and stay with you long after you&apos;ve left.
-          </p>
-          <div className="hero-actions">
-            <a href="#featured" className="btn btn-primary">
-              Read Featured Pieces
-            </a>
-            <a href="#about" className="btn btn-ghost">
-              About the Poet
-            </a>
+        <div className="hero-topline">
+          <a className="wordmark" href="#top" aria-label="Vansh, home">
+            <span className="wordmark-mark" aria-hidden="true">V</span>
+            <span>Vansh <small>Poetry &amp; Shayari</small></span>
+          </a>
+          <nav className="site-nav" aria-label="Main navigation">
+            <a href="#featured">Read</a>
+            <a href="#about">About</a>
+          </nav>
+        </div>
+
+        <div className="hero-layout" id="top">
+          <div className="hero-content">
+            <p className="hero-tag">English · Hindi · Hinglish</p>
+            <h1 className="hero-title">Hindi and English poetry for the things left unsaid</h1>
+            <p className="hero-subtitle">
+              Poems and shayari by Vansh, gathered here for a slower read.
+            </p>
+            <div className="hero-actions">
+              <a href="#featured" className="btn btn-primary">Read the shayari</a>
+              <a href="#about" className="btn btn-secondary">Meet the writer</a>
+            </div>
           </div>
+
+          {featuredPoem && (
+            <aside className="hero-poem" aria-label="Featured shayari excerpt">
+              <div className="hero-poem-heading">
+                <span className="bookmark-rule" aria-hidden="true" />
+                <span>A shayari by Vansh</span>
+              </div>
+              <h2 className="hero-poem-title">{featuredPoem.title}</h2>
+              <p className="hero-poem-lines">
+                {featuredPoem.bodyLines.map((line, index) => (
+                  <React.Fragment key={index}>
+                    {line}
+                    {index < featuredPoem.bodyLines.length - 1 && <br />}
+                  </React.Fragment>
+                ))}
+              </p>
+              <a className="hero-poem-link" href="#featured">Continue reading <span aria-hidden="true">↘</span></a>
+            </aside>
+          )}
         </div>
       </header>
 
       <main className="main">
         <section id="featured" className="section">
           <div className="section-header">
-            <p className="section-eyebrow">Start reading</p>
-            <h2 className="section-title">Shayari</h2>
-            <p className="section-description">
-              All your shayari pieces, newest at the top.
-            </p>
+            <div>
+              <p className="section-eyebrow">From the notebook</p>
+              <h2 className="section-title">Shayari</h2>
+            </div>
+            <p className="section-description">Hinglish verses, with the newest at the top.</p>
           </div>
 
           <div className="piece-panel">
-            {parseShayari(hinglishShayari).map(({ title, bodyLines }, index) => (
+            {shayari.map(({ title, bodyLines }, index) => (
               <article key={index} className="card poem">
-                <p className="pill">Shayari • Hinglish</p>
+                <p className="poem-language">Shayari <span aria-hidden="true">·</span> Hinglish</p>
                 <h3 className="card-title">{title}</h3>
                 <p className="card-snippet">
-                  {bodyLines.map((line, idx) => (
-                    <span key={idx}>
+                  {bodyLines.map((line, lineIndex) => (
+                    <React.Fragment key={lineIndex}>
                       {line}
-                      <br />
-                    </span>
+                      {lineIndex < bodyLines.length - 1 && <br />}
+                    </React.Fragment>
                   ))}
                 </p>
               </article>
@@ -294,59 +279,40 @@ function App() {
 
         <section id="about" className="section section-alt">
           <div className="about">
-            <div className="about-highlight" />
             <div className="about-content">
               <p className="section-eyebrow">About the writer</p>
-              <h2 className="section-title">Vansh - A heart that writes</h2>
+              <h2 className="section-title">A few lines by Vansh</h2>
               <p className="section-description">
-                This space is a safe corner of the internet for overthinkers,
-                silent lovers, night owls, and old-school romantics. Every
-                piece is drawn from real emotions yours, mine, ours.
+                This is a small place for poetry and shayari about memory,
+                affection, and the words that arrive too late.
               </p>
               <p className="section-description">
-                Whether you&apos;re here for healing, nostalgia, or just a
-                beautifully written line to send someone special, stay a
-                while, you might find your feelings put into words.
+                Read a piece, stay with a line, or leave a note in the message
+                box below.
               </p>
-              <div className="about-meta">
-                <div>
-                  <p className="meta-number">2</p>
-                  <p className="meta-label">Languages</p>
-                </div>
-                <div>
-                  <p className="meta-number">∞</p>
-                  <p className="meta-label">Emotions</p>
-                </div>
-                <div>
-                  <p className="meta-number">Daily</p>
-                  <p className="meta-label">New lines</p>
-                </div>
-              </div>
             </div>
+            <p className="about-signoff" aria-hidden="true">V.</p>
           </div>
         </section>
 
-        {/* Writer controls — only visible on /editor route */}
         {route === 'editor' && (
           <section className="section section-writer" id="writer">
-            <div className="section-header">
-              <p className="section-eyebrow">Writer&apos;s Corner</p>
+            <div className="section-header section-header-stacked">
+              <p className="section-eyebrow">Writer’s corner</p>
               <h2 className="section-title">Update your lines</h2>
               <p className="section-description">
-                Only you can edit and save to the database. Visitors can read,
-                but they can&apos;t change the words.
+                Edit the shayari here. Visitors can read, but cannot change it.
               </p>
             </div>
 
             <div className="writer-grid">
-              {/* Only Shayari card now */}
               <div className="writer-card">
-                <p className="pill">Shayari • Hinglish</p>
-                <label className="writer-label">
-                  First line = title, next lines = shayari. Leave one blank line between
-                  each shayari.
+                <p className="poem-language">Shayari <span aria-hidden="true">·</span> Hinglish</p>
+                <label className="writer-label" htmlFor="shayari-editor">
+                  First line becomes the title. Leave a blank line between pieces.
                 </label>
                 <textarea
+                  id="shayari-editor"
                   className="writer-textarea"
                   value={hinglishShayari}
                   onChange={(e) => setHinglishShayari(e.target.value)}
@@ -355,7 +321,7 @@ function App() {
                 {isWriter && (
                   <button
                     type="button"
-                    className="btn btn-ghost writer-delete-btn"
+                    className="text-button writer-delete-btn"
                     onClick={() => handleDeletePiece('hinglishShayari')}
                   >
                     Delete all shayari
@@ -371,67 +337,62 @@ function App() {
                 onClick={handleSave}
                 disabled={saving || !isWriter}
               >
-                {saving ? 'Saving…' : 'Save all to database'}
+                {saving ? 'Saving…' : 'Save all'}
               </button>
-              {saveMessage && <p className="save-message">{saveMessage}</p>}
+              {saveMessage && <p className="save-message" role="status">{saveMessage}</p>}
             </div>
 
             <div className="writer-auth">
-              <p className="section-description">
-                Writer login (only you know this key)
-              </p>
+              <p className="section-description">Writer login</p>
               <form className="writer-auth-form" onSubmit={handleWriterLogin}>
                 <input
                   type="password"
-                  placeholder="Enter writer key to unlock editing"
+                  placeholder="Writer key"
+                  aria-label="Writer key"
                   className="input"
                   value={writerKeyInput}
                   onChange={(e) => setWriterKeyInput(e.target.value)}
                 />
-                <button type="submit" className="btn btn-ghost">
-                  Unlock writer mode
-                </button>
+                <button type="submit" className="btn btn-secondary">Unlock editing</button>
               </form>
-              {writerAuthError && <p className="save-message">{writerAuthError}</p>}
+              {writerAuthError && <p className="save-message" role="alert">{writerAuthError}</p>}
             </div>
           </section>
         )}
 
-        <section className="section">
-          <div className="section-header">
-            <p className="section-eyebrow">People &amp; Me</p>
-            <h2 className="section-title">Random chat corner</h2>
+        <section className="section section-message">
+          <div className="section-header section-header-stacked">
+            <p className="section-eyebrow">People &amp; me</p>
+            <h2 className="section-title">Leave a note</h2>
             <p className="section-description">
-              Not a newsletter, not a form, Just a tiny chat space where you
-              and I can drop thoughts, lines, and late-night feelings.
+              A small message box for a thought, a line, or a hello.
             </p>
           </div>
 
           <div className="interaction chat-box">
-            {/* We keep this as a private box: messages go to the database only. */}
             <form className="chat-input" onSubmit={handleSubmitMessage}>
+              <label className="field-label" htmlFor="guest-name">Name <span>(optional)</span></label>
               <input
+                id="guest-name"
                 type="text"
-                placeholder="Your name (optional)"
+                placeholder="Your name"
                 className="input chat-name-input"
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
               />
+              <label className="field-label" htmlFor="guest-message">Your note</label>
               <textarea
+                id="guest-message"
                 className="writer-textarea chat-textarea"
-                placeholder="Type a message like you would in a DM…"
+                placeholder="Write a few words"
                 value={guestMessage}
                 onChange={(e) => setGuestMessage(e.target.value)}
               />
               <div className="interaction-actions">
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submittingMessage}
-                >
-                  {submittingMessage ? 'Sending…' : 'Send'}
+                <button type="submit" className="btn btn-primary" disabled={submittingMessage}>
+                  {submittingMessage ? 'Sending…' : 'Send note'}
                 </button>
-                {messageError && <p className="save-message">{messageError}</p>}
+                {messageError && <p className="save-message" role="alert">{messageError}</p>}
               </div>
             </form>
           </div>
@@ -439,10 +400,7 @@ function App() {
       </main>
 
       <footer className="footer">
-        <p>© {new Date().getFullYear()} Vansh • Poetry & Shayari</p>
-        <p className="footer-note">
-          Crafted with love, late nights, and way too much overthinking.
-        </p>
+        <p>© {new Date().getFullYear()} Vansh <span aria-hidden="true">·</span> Poetry &amp; Shayari</p>
       </footer>
     </div>
   )
