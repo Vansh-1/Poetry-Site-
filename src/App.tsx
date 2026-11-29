@@ -2,12 +2,6 @@ import React, { useEffect, useState } from 'react'
 import './App.css'
 
 function App() {
-  const [englishMicro, setEnglishMicro] = useState(
-    'We were a poem left unfinished,\na bookmark in a story we never confessed.',
-  )
-  const [hinglishMicro, setHinglishMicro] = useState(
-    '"Theek ho na?" poocha usne,\n"Haan" likh ke maine, poora sach mita diya.',
-  )
   const [hinglishShayari, setHinglishShayari] = useState(
     'Raat ki siyahi mein teri yaadein ghulti rahi,\ndil ne har dhadkan par tera naam likh daala.',
   )
@@ -19,7 +13,7 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
   const [isWriter, setIsWriter] = useState(false)
-  const [writerSecret, setWriterSecret] = useState('')
+  const [authChecking, setAuthChecking] = useState(false)
   const [writerKeyInput, setWriterKeyInput] = useState('')
   const [writerAuthError, setWriterAuthError] = useState('')
 
@@ -28,6 +22,7 @@ function App() {
   const [guestMessage, setGuestMessage] = useState('')
   const [submittingMessage, setSubmittingMessage] = useState(false)
   const [messageError, setMessageError] = useState('')
+  const [messageSuccess, setMessageSuccess] = useState('')
 
   useEffect(() => {
     const load = async () => {
@@ -35,9 +30,7 @@ function App() {
         const res = await fetch('/api/content')
         if (!res.ok) return
         const data = await res.json()
-        if (data.englishMicro) setEnglishMicro(data.englishMicro)
-        if (data.hinglishMicro) setHinglishMicro(data.hinglishMicro)
-        if (data.hinglishShayari) setHinglishShayari(data.hinglishShayari)
+        if (typeof data.hinglishShayari === 'string') setHinglishShayari(data.hinglishShayari)
       } catch (err) {
         console.error(err)
       }
@@ -46,7 +39,32 @@ function App() {
     try {
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search)
-        setRoute(params.get('editor') === '1' ? 'editor' : 'viewer')
+        const isEditor = params.get('editor') === '1'
+        setRoute(isEditor ? 'editor' : 'viewer')
+        document.title = isEditor
+          ? 'Writer access | Poetry & Shayari by Vansh'
+          : 'Poetry & Shayari by Vansh'
+        document.querySelector('meta[name="robots"]')?.setAttribute(
+          'content',
+          isEditor ? 'noindex, nofollow' : 'index, follow',
+        )
+        if (isEditor) {
+          setAuthChecking(true)
+          fetch('/api/auth', { credentials: 'same-origin' })
+            .then(async (res) => {
+              if (!res.ok) throw new Error('Writer access is unavailable')
+              return res.json()
+            })
+            .then((data) => {
+              setIsWriter(data.authenticated === true)
+              setWriterAuthError('')
+            })
+            .catch(() => {
+              setIsWriter(false)
+              setWriterAuthError('Writer sign-in is currently unavailable.')
+            })
+            .finally(() => setAuthChecking(false))
+        }
       }
     } catch (err) {
       console.error(err)
@@ -55,38 +73,25 @@ function App() {
     load()
   }, [])
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem('writerSecret')
-      if (stored) {
-        setWriterSecret(stored)
-        setIsWriter(true)
-      }
-    } catch (err) {
-      console.error(err)
-    }
-  }, [])
-
   const handleSave = async () => {
     try {
       setSaving(true)
       setSaveMessage('')
-      const headers: HeadersInit = { 'Content-Type': 'application/json' }
-      if (writerSecret) (headers as any)['x-writer-secret'] = writerSecret
-
       const res = await fetch('/api/content', {
         method: 'PUT',
-        headers,
-        body: JSON.stringify({ englishMicro, hinglishMicro, hinglishShayari }),
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hinglishShayari }),
       })
 
       if (!res.ok) {
-        if (res.status === 403) {
+        if (res.status === 401) {
           setIsWriter(false)
-          setSaveMessage('You are not allowed to save. Enter your writer key.')
+          setSaveMessage('Your session expired. Sign in again to save.')
           return
         }
-        throw new Error('Failed to save')
+        setSaveMessage(res.status === 429 ? 'Too many requests. Try again later.' : 'Could not save your changes.')
+        return
       }
 
       setSaveMessage('Saved to database')
@@ -98,20 +103,55 @@ function App() {
     }
   }
 
-  const handleWriterLogin = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleWriterLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const trimmed = writerKeyInput.trim()
-    if (!trimmed) {
+    if (!writerKeyInput) {
       setWriterAuthError('Enter your writer key to unlock editing.')
       return
     }
-    setWriterSecret(trimmed)
-    setIsWriter(true)
-    setWriterAuthError('')
+
+    setAuthChecking(true)
     try {
-      localStorage.setItem('writerSecret', trimmed)
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: writerKeyInput }),
+      })
+
+      if (res.status === 401) {
+        setWriterAuthError('That writer key is incorrect.')
+        return
+      }
+      if (res.status === 429) {
+        setWriterAuthError('Too many attempts. Wait a while before trying again.')
+        return
+      }
+      if (!res.ok) {
+        setWriterAuthError('Writer sign-in is currently unavailable.')
+        return
+      }
+
+      setIsWriter(true)
+      setWriterKeyInput('')
+      setWriterAuthError('')
     } catch (err) {
       console.error(err)
+      setWriterAuthError('Could not sign in. Check your connection and try again.')
+    } finally {
+      setAuthChecking(false)
+    }
+  }
+
+  const handleWriterLogout = async () => {
+    try {
+      const res = await fetch('/api/auth', { method: 'DELETE', credentials: 'same-origin' })
+      if (!res.ok) throw new Error('Sign-out failed')
+      setIsWriter(false)
+      setSaveMessage('Signed out')
+    } catch (err) {
+      console.error(err)
+      setSaveMessage('Could not sign out. Try again.')
     }
   }
 
@@ -121,26 +161,23 @@ function App() {
     try {
       setSaving(true)
       setSaveMessage('')
-      const headers: HeadersInit = { 'Content-Type': 'application/json' }
-      if (writerSecret) (headers as any)['x-writer-secret'] = writerSecret
-
       const res = await fetch('/api/content', {
         method: 'DELETE',
-        headers,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ piece }),
       })
 
       if (!res.ok) {
-        if (res.status === 403) {
+        if (res.status === 401) {
           setIsWriter(false)
-          setSaveMessage('You are not allowed to delete. Enter your writer key.')
+          setSaveMessage('Your session expired. Sign in again to delete.')
           return
         }
-        throw new Error('Failed to delete')
+        setSaveMessage('Could not delete the piece.')
+        return
       }
 
-      if (piece === 'english') setEnglishMicro('')
-      if (piece === 'hinglishMicro') setHinglishMicro('')
       if (piece === 'hinglishShayari') setHinglishShayari('')
       setSaveMessage('Deleted successfully')
     } catch (err) {
@@ -154,6 +191,7 @@ function App() {
   const handleSubmitMessage = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setMessageError('')
+    setMessageSuccess('')
 
     if (!guestMessage.trim()) {
       setMessageError('Write a few words before sending.')
@@ -164,13 +202,24 @@ function App() {
       setSubmittingMessage(true)
       const res = await fetch('/api/messages', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: guestName, message: guestMessage }),
       })
 
-      if (!res.ok) throw new Error('Failed to send message')
-      await res.json()
+      if (!res.ok) {
+        if (res.status === 429) {
+          setMessageError('Too many notes were sent. Try again later.')
+          return
+        }
+        if (res.status === 400) {
+          setMessageError('Check the name and note length, then try again.')
+          return
+        }
+        throw new Error('Failed to send message')
+      }
       setGuestMessage('')
+      setMessageSuccess('Your note was sent.')
     } catch (err) {
       console.error(err)
       setMessageError('Something went wrong while sending your words.')
@@ -204,8 +253,9 @@ function App() {
   return (
     <div className="page">
       <header className="hero">
+        <a className="skip-link" href="#main-content">Skip to content</a>
         <div className="hero-topline">
-          <a className="wordmark" href="#top" aria-label="Vansh, home">
+          <a className="wordmark" href="#top">
             <span className="wordmark-mark" aria-hidden="true">V</span>
             <span>Vansh <small>Poetry &amp; Shayari</small></span>
           </a>
@@ -249,7 +299,7 @@ function App() {
         </div>
       </header>
 
-      <main className="main">
+      <main className="main" id="main-content">
         <section id="featured" className="section">
           <div className="section-header">
             <div>
@@ -275,6 +325,7 @@ function App() {
               </article>
             ))}
           </div>
+          {shayari.length === 0 && <p className="empty-poems">No shayari is available yet.</p>}
         </section>
 
         <section id="about" className="section section-alt">
@@ -316,8 +367,13 @@ function App() {
                   className="writer-textarea"
                   value={hinglishShayari}
                   onChange={(e) => setHinglishShayari(e.target.value)}
+                  maxLength={32000}
+                  aria-describedby="shayari-editor-help"
                   disabled={!isWriter}
                 />
+                <span className="visually-hidden" id="shayari-editor-help">
+                  Maximum 32,000 characters. Separate poems with a blank line.
+                </span>
                 {isWriter && (
                   <button
                     type="button"
@@ -337,24 +393,36 @@ function App() {
                 onClick={handleSave}
                 disabled={saving || !isWriter}
               >
-                {saving ? 'Saving…' : 'Save all'}
+                {saving ? 'Saving…' : 'Save shayari'}
               </button>
               {saveMessage && <p className="save-message" role="status">{saveMessage}</p>}
             </div>
 
             <div className="writer-auth">
               <p className="section-description">Writer login</p>
-              <form className="writer-auth-form" onSubmit={handleWriterLogin}>
-                <input
-                  type="password"
-                  placeholder="Writer key"
-                  aria-label="Writer key"
-                  className="input"
-                  value={writerKeyInput}
-                  onChange={(e) => setWriterKeyInput(e.target.value)}
-                />
-                <button type="submit" className="btn btn-secondary">Unlock editing</button>
-              </form>
+              {authChecking && <p className="save-message" role="status">Checking writer access…</p>}
+              {isWriter ? (
+                <button type="button" className="btn btn-secondary" onClick={handleWriterLogout}>
+                  Sign out
+                </button>
+              ) : (
+                <form className="writer-auth-form" onSubmit={handleWriterLogin}>
+                  <label className="visually-hidden" htmlFor="writer-key">Writer key</label>
+                  <input
+                    id="writer-key"
+                    type="password"
+                    placeholder="Writer key"
+                    autoComplete="current-password"
+                    className="input"
+                    value={writerKeyInput}
+                    onChange={(e) => setWriterKeyInput(e.target.value)}
+                    disabled={authChecking}
+                  />
+                  <button type="submit" className="btn btn-secondary" disabled={authChecking}>
+                    {authChecking ? 'Signing in…' : 'Unlock editing'}
+                  </button>
+                </form>
+              )}
               {writerAuthError && <p className="save-message" role="alert">{writerAuthError}</p>}
             </div>
           </section>
@@ -377,6 +445,8 @@ function App() {
                 type="text"
                 placeholder="Your name"
                 className="input chat-name-input"
+                autoComplete="name"
+                maxLength={80}
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
               />
@@ -385,6 +455,8 @@ function App() {
                 id="guest-message"
                 className="writer-textarea chat-textarea"
                 placeholder="Write a few words"
+                required
+                maxLength={2000}
                 value={guestMessage}
                 onChange={(e) => setGuestMessage(e.target.value)}
               />
@@ -393,6 +465,7 @@ function App() {
                   {submittingMessage ? 'Sending…' : 'Send note'}
                 </button>
                 {messageError && <p className="save-message" role="alert">{messageError}</p>}
+                {messageSuccess && <p className="save-message" role="status" aria-live="polite">{messageSuccess}</p>}
               </div>
             </form>
           </div>
